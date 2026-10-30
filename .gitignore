@@ -1,0 +1,13 @@
+# Game files are never committed
+game/
+*.DAT
+*.IRX
+*.IMG
+SLPM_*
+*.iso
+*.bin
+*.cue
+
+out/
+build/
+generated/
