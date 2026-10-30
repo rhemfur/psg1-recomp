@@ -4,7 +4,7 @@ Native PC port of **Phantasy Star Generation:1** (SEGA AGES 2500 Vol. 1, PS2, NT
 via static recompilation with [PS2Recomp](https://github.com/ran-j/PS2Recomp), with an optional
 Brazilian Portuguese translation.
 
-Status: **exploring**. Boots through the SEGA AGES logo to the title screen ("push START button"); Start does not advance yet.
+Status: **exploring**. Reaches the start/continue menu; choosing start goes to a black screen.
 
 No game files are included. You must dump your own disc and place its files in `game/` (ignored by git).
 
@@ -72,7 +72,8 @@ out\psg1.exe game\SLPM_623.62
   GIF chains at SPR offset 0 (`TADR=0x80000000`), which the runtime read from RDRAM, so no draw reached the GIF.
 - Runtime fix (PS2Recomp `psg1-fixes`): the game never writes `TEST_1`, so `ZTE=0` and `ZTST=NEVER`. The CPU GS
   backend applied ZTST anyway and rejected every pixel; `ZTE=0` now disables the depth test.
-- Current blocker: pressing Start (Enter) on the title screen does nothing, although the pad stub reports it.
+- Start works when held for about a second (Enter); short synthetic taps were missed. Circle is C, Cross is X.
+- Current blocker: after choosing start, an indirect call (JALR at `0x110d3c`, a jump table dispatch) targets `0x1117f8`, which is not a recompiled entry, and the screen stays black. Next step: add it (and the rest of that table) to `entry_points`.
 - `D3P.PSS` (intro movie) is missing from the dump; the game has not asked for it yet.
 
 ## Debugging aids
@@ -81,3 +82,4 @@ out\psg1.exe game\SLPM_623.62
   surface; posting F12 to the window makes raylib save `screenshotNNN.png` instead).
 - `tools/gifdecode.py`: decodes raw GIF packet dumps.
 - `tools/vramview.py`: renders a PSMCT32/24 region of a 4 MB GS VRAM dump to PNG.
+
