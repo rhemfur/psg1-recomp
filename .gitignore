@@ -15,3 +15,5 @@ generated/
 shots/
 *.log
 config/analyzer.toml
+*.err
+ps2_log.txt
