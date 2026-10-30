@@ -11,3 +11,7 @@ SLPM_*
 out/
 build/
 generated/
+
+shots/
+*.log
+config/analyzer.toml

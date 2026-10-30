@@ -1,10 +1,10 @@
-# PSG1 Recomp
+﻿# PSG1 Recomp
 
 Native PC port of **Phantasy Star Generation:1** (SEGA AGES 2500 Vol. 1, PS2, NTSC-J, `SLPM-62362`, v1.02)
 via static recompilation with [PS2Recomp](https://github.com/ran-j/PS2Recomp), with an optional
 Brazilian Portuguese translation.
 
-Status: **exploring**. Nothing runs yet.
+Status: **exploring**. Boots, loads all IOP modules and data archives, and runs its main loop; the screen stays black.
 
 No game files are included. You must dump your own disc and place its files in `game/` (ignored by git).
 
@@ -37,3 +37,21 @@ strings from external files (`lang/pt-BR/*.json`) at runtime instead of patching
 - PS2Recomp, cloned to `C:\DEV\PS2Recomp`
 - MSYS2 clang64 (clang++, cmake, ninja)
 - Ghidra (for the function map of the stripped ELF; not installed yet)
+
+## Build and run
+
+```powershell
+$env:PATH = "C:\msys64\clang64\bin;$env:PATH"
+C:\DEV\PS2Recomp\out\clang\ps2xRecomp\ps2_recomp.exe config\psg1.toml
+cmake -S . -B out -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+ninja -C out psg1
+out\psg1.exe game\SLPM_623.62
+```
+
+## Port log
+
+- `sceCdLayerSearchFile` (`0x169B50`) has no runtime handler; bound to `sceCdSearchFile` (layer 0 only).
+- `sceGsSwapDBuff` (`0x166850`) is only reached by a tail `J` from `0x101b04`; it is listed under
+  `entry_points` so the guest code is recompiled instead of stubbed.
+- Current blocker: frames are produced (FRAME_1/XYOFFSET/SCISSOR are double-buffered every vsync), but the
+  displayed framebuffer is black. `D3P.PSS` (intro movie) is missing from the dump.
