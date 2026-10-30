@@ -17,3 +17,8 @@ shots/
 config/analyzer.toml
 *.err
 ps2_log.txt
+dumps/
+ghidra/
+screenshot*.png
+config/ghidra.toml
+config/output/

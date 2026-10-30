@@ -4,7 +4,7 @@ Native PC port of **Phantasy Star Generation:1** (SEGA AGES 2500 Vol. 1, PS2, NT
 via static recompilation with [PS2Recomp](https://github.com/ran-j/PS2Recomp), with an optional
 Brazilian Portuguese translation.
 
-Status: **exploring**. Boots, loads all IOP modules and data archives, and runs its main loop; the screen stays black.
+Status: **exploring**. Boots through the SEGA AGES logo to the title screen ("push START button"); Start does not advance yet.
 
 No game files are included. You must dump your own disc and place its files in `game/` (ignored by git).
 
@@ -36,7 +36,20 @@ strings from external files (`lang/pt-BR/*.json`) at runtime instead of patching
 
 - PS2Recomp, cloned to `C:\DEV\PS2Recomp`
 - MSYS2 clang64 (clang++, cmake, ninja)
-- Ghidra (for the function map of the stripped ELF; not installed yet)
+- Ghidra 12.2 in `C:\DEV\tools`, with the
+  [ghidra-emotionengine-reloaded](https://github.com/chaoticgd/ghidra-emotionengine-reloaded) extension
+  (language `r5900:LE:32:default`) and a portable JDK 21. `support\launch.properties` sets
+  `application.settingsdir` to `C:/DEV/tools/ghidra-settings`, because the desktop app's virtualized
+  `AppData\Roaming` breaks Ghidra's OSGi cache.
+- PS2Recomp branch `psg1-fixes` (local) with two runtime fixes this game needs, see below.
+
+Regenerate the function map:
+
+```powershell
+C:\DEV\tools\ghidra_12.2_PUBLIC\support\analyzeHeadless.bat ghidra psg1 -import game\SLPM_623.62 -overwrite `
+  -processor "r5900:LE:32:default" -cspec default -scriptPath C:\DEV\PS2Recomp\ps2xRecomp\tools\ghidra `
+  -postScript ExportPS2Functions.java C:\DEV\psg1-recomp\config\ghidra.toml C:\DEV\psg1-recomp\config\ghidra_functions.csv
+```
 
 ## Build and run
 
@@ -53,5 +66,18 @@ out\psg1.exe game\SLPM_623.62
 - `sceCdLayerSearchFile` (`0x169B50`) has no runtime handler; bound to `sceCdSearchFile` (layer 0 only).
 - `sceGsSwapDBuff` (`0x166850`) is only reached by a tail `J` from `0x101b04`; it is listed under
   `entry_points` so the guest code is recompiled instead of stubbed.
-- Current blocker: frames are produced (FRAME_1/XYOFFSET/SCISSOR are double-buffered every vsync), but the
-  displayed framebuffer is black. `D3P.PSS` (intro movie) is missing from the dump.
+- Function boundaries come from Ghidra (`config/ghidra_functions.csv`, 1315 functions); SDK stubs still come
+  from the analyzer list in `config/psg1.toml`.
+- Runtime fix (PS2Recomp `psg1-fixes`): DMAC addresses with bit 31 set point into scratchpad. libgp builds its
+  GIF chains at SPR offset 0 (`TADR=0x80000000`), which the runtime read from RDRAM, so no draw reached the GIF.
+- Runtime fix (PS2Recomp `psg1-fixes`): the game never writes `TEST_1`, so `ZTE=0` and `ZTST=NEVER`. The CPU GS
+  backend applied ZTST anyway and rejected every pixel; `ZTE=0` now disables the depth test.
+- Current blocker: pressing Start (Enter) on the title screen does nothing, although the pad stub reports it.
+- `D3P.PSS` (intro movie) is missing from the dump; the game has not asked for it yet.
+
+## Debugging aids
+
+- `tools/run-capture.ps1`: runs the port and captures its window (PrintWindow returns black for the GL
+  surface; posting F12 to the window makes raylib save `screenshotNNN.png` instead).
+- `tools/gifdecode.py`: decodes raw GIF packet dumps.
+- `tools/vramview.py`: renders a PSMCT32/24 region of a 4 MB GS VRAM dump to PNG.
