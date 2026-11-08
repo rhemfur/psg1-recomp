@@ -80,6 +80,8 @@ out\psg1.exe game\SLPM_623.62
   right 128-pixel strip and the dialogue box). The host thread latched VRAM every vsync and sometimes caught
   a half-drawn frame, so the right strip showed the previous scene. `WaitVSyncTick` (the `sceGsSyncV` stub)
   now copies VRAM on the guest thread after the frame is done; the host thread only converts it.
+- Runtime fix (PS2Recomp `psg1-fixes`): the window kept the framebuffer's pixel aspect, so the 640x224 fields
+  showed at half height with black bars; frames are now shown in a 4:3 box.
 - `D3P.PSS` (intro movie) is missing from the dump; the game has not asked for it yet.
 
 ## Debugging aids
