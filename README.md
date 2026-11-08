@@ -4,7 +4,8 @@ Native PC port of **Phantasy Star Generation:1** (SEGA AGES 2500 Vol. 1, PS2, NT
 via static recompilation with [PS2Recomp](https://github.com/ran-j/PS2Recomp), with an optional
 Brazilian Portuguese translation.
 
-Status: **exploring**. Reaches the start/continue menu; choosing start goes to a black screen.
+Status: **in-progress**. New game starts and the opening event plays with its dialogue boxes; the right
+128-pixel strip of the screen is not redrawn.
 
 No game files are included. You must dump your own disc and place its files in `game/` (ignored by git).
 
@@ -73,7 +74,11 @@ out\psg1.exe game\SLPM_623.62
 - Runtime fix (PS2Recomp `psg1-fixes`): the game never writes `TEST_1`, so `ZTE=0` and `ZTST=NEVER`. The CPU GS
   backend applied ZTST anyway and rejected every pixel; `ZTE=0` now disables the depth test.
 - Start works when held for about a second (Enter); short synthetic taps were missed. Circle is C, Cross is X.
-- Current blocker: after choosing start, an indirect call (JALR at `0x110d3c`, a jump table dispatch) targets `0x1117f8`, which is not a recompiled entry, and the screen stays black. Next step: add it (and the rest of that table) to `entry_points`.
+- Choosing start dispatched through a function pointer table at `0x18ec00` (JALR at `0x110d3c`) into
+  addresses Ghidra had only as labels. `tools/find_pointer_entries.py` scans the data sections for code
+  pointer tables and lists every target that is not a function start; its 91 results are in `entry_points`.
+- Current issue: the screen is drawn as a 512-wide part plus a 128-wide part (second texture page at
+  `TBP 0x31c0`); the 128-wide strip on the right keeps old content, so dialogue boxes are cut at x=512.
 - `D3P.PSS` (intro movie) is missing from the dump; the game has not asked for it yet.
 
 ## Debugging aids
