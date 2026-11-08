@@ -82,6 +82,10 @@ out\psg1.exe game\SLPM_623.62
   now copies VRAM on the guest thread after the frame is done; the host thread only converts it.
 - Runtime fix (PS2Recomp `psg1-fixes`): the window kept the framebuffer's pixel aspect, so the 640x224 fields
   showed at half height with black bars; frames are now shown in a 4:3 box.
+- Runtime fix (PS2Recomp `psg1-fixes`): sprites drawn right-to-left or bottom-to-top lost their texture
+  mirroring, so the right and bottom dialogue box borders faced the wrong way.
+- `tools/play.ps1` drives the game with key presses and F12 screenshots; with only Circle presses it plays
+  through the opening to the first town.
 - `D3P.PSS` (intro movie) is missing from the dump; the game has not asked for it yet.
 
 ## Debugging aids
