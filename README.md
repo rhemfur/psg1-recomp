@@ -1,4 +1,4 @@
-﻿# PSG1 Recomp
+# PSG1 Recomp
 
 Native PC port of **Phantasy Star Generation:1** (SEGA AGES 2500 Vol. 1, PS2, NTSC-J, `SLPM-62362`, v1.02)
 via static recompilation with [PS2Recomp](https://github.com/ran-j/PS2Recomp), with an optional
@@ -86,6 +86,9 @@ out\psg1.exe game\SLPM_623.62
   mirroring, so the right and bottom dialogue box borders faced the wrong way.
 - `tools/play.ps1` drives the game with key presses and F12 screenshots; with only Circle presses it plays
   through the opening to the first town.
+- Open issues in town (found 2026-11-09): the player sprite is not drawn on the map (arrows scroll the map),
+  and the field menu (Triangle) only shows the name and LV with dark horizontal stripes instead of windows.
+  Next step: dump the GIF chains on the map (on-demand trigger file) and check how those sprites are drawn.
 - `D3P.PSS` (intro movie) is missing from the dump; the game has not asked for it yet.
 
 ## Debugging aids
