@@ -1,0 +1,108 @@
+From ac09d182f8d2d6273390692e3f7e4eb32de3bd02 Mon Sep 17 00:00:00 2001
+From: rhemfur <30002829+rhemfur@users.noreply.github.com>
+Date: Fri, 30 Oct 2026 02:18:03 +0000
+Subject: [PATCH 1/4] Fix scratchpad DMA addressing and TEST.ZTE=0 depth
+ handling
+
+DMAC MADR/TADR/ASR and DMAtag ADDR use bit 31 as the SPR flag, so 0x80000000 is scratchpad offset 0, not KSEG0 RAM. Chains built in scratchpad (e.g. libgp) were read from RDRAM and never reached the GIF.
+
+The CPU GS backend ignored TEST.ZTE and applied ZTST even when the depth test is off; games that never program TEST (ZTST=NEVER) drew nothing. ZTE=0 now passes every pixel and skips the Z write.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp |  7 +++--
+ ps2xRuntime/src/lib/ps2_memory.cpp        | 31 +++++++++++++++++------
+ 2 files changed, 28 insertions(+), 10 deletions(-)
+
+diff --git a/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp b/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
+index f0ad507..20111cd 100644
+--- a/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
++++ b/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
+@@ -877,7 +877,10 @@ void GSCpuBackend::WritePixel(const GSDrawState &state, int x, int y, int z, uin
+         return;
+     }
+ 
+-    const uint32_t ztestMethod = static_cast<uint32_t>((ctx.test >> 17) & 3u);
++    // TEST.ZTE=0 disables the depth test entirely (every pixel passes and Z is not written),
++    // which games that never program TEST rely on.
++    const bool depthTestEnabled = ((ctx.test >> 16) & 1u) != 0u;
++    const uint32_t ztestMethod = depthTestEnabled ? static_cast<uint32_t>((ctx.test >> 17) & 3u) : 1u;
+     const bool alphaBlendEnabled = state.prim.abe;
+     const bool preserveDestinationAlpha = writeMask.writeRgb && !writeMask.writeAlpha && fpsm == GS_PSM_CT32;
+     const bool destinationAlphaTestNeedsRead = ((ctx.test >> 14) & 0x1u) != 0u && (fpsm == GS_PSM_CT32 || fpsm == GS_PSM_CT16 || fpsm == GS_PSM_CT16S);
+@@ -1006,7 +1009,7 @@ void GSCpuBackend::WritePixel(const GSDrawState &state, int x, int y, int z, uin
+         WriteVramUnlocked(fpsm, fbp, fbw, x, y, pixel);
+     }
+ 
+-    if (writeMask.writeDepth && !ctx.zbuf.zmask)
++    if (depthTestEnabled && writeMask.writeDepth && !ctx.zbuf.zmask)
+     {
+         WriteVramUnlocked(zpsm, zbp, fbw, x, y, z);
+     }
+diff --git a/ps2xRuntime/src/lib/ps2_memory.cpp b/ps2xRuntime/src/lib/ps2_memory.cpp
+index 37b6a4d..13aa342 100644
+--- a/ps2xRuntime/src/lib/ps2_memory.cpp
++++ b/ps2xRuntime/src/lib/ps2_memory.cpp
+@@ -1301,8 +1301,23 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
+                 return true;
+             }
+ 
++            // DMAC addresses (MADR/TADR/ASR and DMAtag ADDR) use bit 31 as the SPR flag: the low
++            // bits are then an offset into scratchpad, not a KSEG0 address.
++            auto dmaToMemAddr = [](uint32_t dmaAddr) -> uint32_t
++            {
++                if ((dmaAddr & 0x80000000u) != 0u)
++                    return PS2_SCRATCHPAD_BASE + (dmaAddr & (PS2_SCRATCHPAD_SIZE - 1u));
++                return dmaAddr;
++            };
++            auto memToDmaAddr = [](uint32_t memAddr) -> uint32_t
++            {
++                if (memAddr >= PS2_SCRATCHPAD_BASE && memAddr < PS2_SCRATCHPAD_BASE + PS2_SCRATCHPAD_SIZE)
++                    return 0x80000000u | (memAddr - PS2_SCRATCHPAD_BASE);
++                return memAddr;
++            };
++
+             const uint32_t channelBase = address & 0xFFFFFF00;
+-            const uint32_t madr = m_ioRegisters[channelBase + 0x10];
++            const uint32_t madr = dmaToMemAddr(m_ioRegisters[channelBase + 0x10]);
+             const uint32_t qwc = m_ioRegisters[channelBase + 0x20];
+             m_dmaStartCount.fetch_add(1, std::memory_order_relaxed);
+ 
+@@ -1339,9 +1354,9 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
+                 }
+                 else if (mode == 1)
+                 {
+-                    uint32_t tagAddr = m_ioRegisters[channelBase + 0x30];
+-                    uint32_t asr0 = m_ioRegisters[channelBase + 0x40];
+-                    uint32_t asr1 = m_ioRegisters[channelBase + 0x50];
++                    uint32_t tagAddr = dmaToMemAddr(m_ioRegisters[channelBase + 0x30]);
++                    uint32_t asr0 = dmaToMemAddr(m_ioRegisters[channelBase + 0x40]);
++                    uint32_t asr1 = dmaToMemAddr(m_ioRegisters[channelBase + 0x50]);
+                     uint32_t asp = (chcr >> 4) & 0x3u;
+                     const bool tieEnabled = (chcr & (1u << 7)) != 0u;
+                     const int kMaxChainTags = 4096;
+@@ -1438,7 +1453,7 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
+                         uint16_t tagQwc = static_cast<uint16_t>(tag & 0xFFFF);
+                         uint32_t id = static_cast<uint32_t>((tag >> 28) & 0x7);
+                         const bool irq = ((tag >> 31) & 0x1ull) != 0ull;
+-                        uint32_t addr = static_cast<uint32_t>((tag >> 32) & 0x7FFFFFFF);
++                        uint32_t addr = dmaToMemAddr(static_cast<uint32_t>(tag >> 32));
+                         lastTagUpper = static_cast<uint32_t>((tag >> 16) & 0xFFFFu);
+                         ++tagsProcessed;
+ 
+@@ -1521,9 +1536,9 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
+                             break;
+                     }
+ 
+-                    m_ioRegisters[channelBase + 0x30] = tagAddr;
+-                    m_ioRegisters[channelBase + 0x40] = asr0;
+-                    m_ioRegisters[channelBase + 0x50] = asr1;
++                    m_ioRegisters[channelBase + 0x30] = memToDmaAddr(tagAddr);
++                    m_ioRegisters[channelBase + 0x40] = memToDmaAddr(asr0);
++                    m_ioRegisters[channelBase + 0x50] = memToDmaAddr(asr1);
+                     chcr = (chcr & ~(0x3u << 4)) | ((asp & 0x3u) << 4);
+                     chcr = (chcr & 0x0000FFFFu) | (lastTagUpper << 16);
+                     m_ioRegisters[channelBase + 0x00] = chcr;
+-- 
+2.56.1.windows.2
+

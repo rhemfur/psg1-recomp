@@ -1,0 +1,46 @@
+From 4836cdb4e47fc1eca7b99489c750c36b11c6a7fc Mon Sep 17 00:00:00 2001
+From: rhemfur <30002829+rhemfur@users.noreply.github.com>
+Date: Sun, 8 Nov 2026 19:18:53 +0000
+Subject: [PATCH 4/4] Keep sprite texture coordinates attached to their vertex
+
+DrawSprite sorted the rectangle corners but not the UVs, so sprites given right-to-left or bottom-to-top lost their mirroring. SLPM-62362 draws the right and bottom dialogue box borders by mirroring the left and top pieces.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp | 12 ++++++++++--
+ 1 file changed, 10 insertions(+), 2 deletions(-)
+
+diff --git a/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp b/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
+index 20111cd..cedc1ef 100644
+--- a/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
++++ b/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
+@@ -1178,9 +1178,13 @@ void GSCpuBackend::DrawSprite(const GSPrimitiveBatch &batch)
+     int y1 = static_cast<int>(v1.y) - ofy;
+     u32 z1 = static_cast<u32>(v1.z);
+ 
+-    if (x0 > x1)
++    // Texture coordinates stay attached to their vertex: a sprite given right-to-left or
++    // bottom-to-top is drawn mirrored, which games use to reuse one border piece for both sides.
++    const bool flipX = x0 > x1;
++    const bool flipY = y0 > y1;
++    if (flipX)
+         std::swap(x0, x1);
+-    if (y0 > y1)
++    if (flipY)
+         std::swap(y0, y1);
+ 
+     const int unclippedX0 = x0;
+@@ -1229,6 +1233,10 @@ void GSCpuBackend::DrawSprite(const GSPrimitiveBatch &batch)
+             u1f = (v1.s / q1) * static_cast<float>(texW);
+             v1f = (v1.t / q1) * static_cast<float>(texH);
+         }
++        if (flipX)
++            std::swap(u0f, u1f);
++        if (flipY)
++            std::swap(v0f, v1f);
+ 
+         float spriteW = static_cast<float>(spanX);
+         float spriteH = static_cast<float>(spanY);
+-- 
+2.56.1.windows.2
+

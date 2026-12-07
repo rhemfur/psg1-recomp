@@ -1,0 +1,225 @@
+From 3c61c3eba78d37454f79a1ea8566ae0729b6f523 Mon Sep 17 00:00:00 2001
+From: rhemfur <30002829+rhemfur@users.noreply.github.com>
+Date: Sun, 8 Nov 2026 18:36:35 +0000
+Subject: [PATCH 2/4] Latch the presentation frame when the guest waits for
+ vsync
+
+The host thread latched VRAM on every vsync tick, which could land in the middle of a single-buffered frame: the right 128-pixel strip and dialogue boxes in SLPM-62362 showed the previous frame. WaitVSyncTick now copies VRAM on the guest thread after it finished drawing, and the host thread only converts that copy. Host-side latching remains as a fallback when the guest has not waited for vsync in the last 4 ticks.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../include/runtime/gs/gs_cpu_backend.h       |  4 +-
+ ps2xRuntime/include/runtime/gs/gs_frontend.h  | 16 +++++
+ .../src/lib/Kernel/Syscalls/Interrupt.cpp     |  2 +
+ ps2xRuntime/src/lib/gs/gs_frontend.cpp        | 60 +++++++++++++++++++
+ ps2xRuntime/src/lib/ps2_runtime.cpp           | 12 +++-
+ 5 files changed, 91 insertions(+), 3 deletions(-)
+
+diff --git a/ps2xRuntime/include/runtime/gs/gs_cpu_backend.h b/ps2xRuntime/include/runtime/gs/gs_cpu_backend.h
+index 2421f9e..734e0eb 100644
+--- a/ps2xRuntime/include/runtime/gs/gs_cpu_backend.h
++++ b/ps2xRuntime/include/runtime/gs/gs_cpu_backend.h
+@@ -33,6 +33,9 @@ public:
+     void SnapshotVram(std::vector<uint8_t> &out) const override;
+     GSTransferSnapshot GetTransferSnapshot() const override;
+ 
++    // Converts the display area of this backend's local memory; used on VRAM snapshots.
++    PresentationFrame PresentFromLocalMemory(const GSPresentationRequest &request);
++
+ private:
+     void ResetUnlocked();
+     void LoadClutUnlocked(const GSTex0Reg &tex0, const GSTexClutReg &texclut);
+@@ -50,7 +53,6 @@ private:
+ 
+     void PerformLocalToLocalTransfer();
+     void PerformLocalToHostTransfer();
+-    PresentationFrame PresentFromLocalMemory(const GSPresentationRequest &request);
+     bool CopyFrameToHostRgba(const GSFrameReg &frame,
+                              uint32_t width,
+                              uint32_t height,
+diff --git a/ps2xRuntime/include/runtime/gs/gs_frontend.h b/ps2xRuntime/include/runtime/gs/gs_frontend.h
+index 4c3f641..cee723d 100644
+--- a/ps2xRuntime/include/runtime/gs/gs_frontend.h
++++ b/ps2xRuntime/include/runtime/gs/gs_frontend.h
+@@ -2,6 +2,7 @@
+ #define PS2_GS_FRONTEND_H
+ 
+ #include <array>
++#include <atomic>
+ #include <cstddef>
+ #include <cstdint>
+ #include <memory>
+@@ -130,6 +131,14 @@ public:
+     void setDebugHistoryPaused(bool paused);
+     bool getPreferredDisplaySource(GSFrameReg &outSource, uint32_t &outDestFbp) const;
+     void latchHostPresentationFrame();
++    // Called from the guest thread when it waits for vsync, i.e. after it finished drawing a frame.
++    // Latching here avoids presenting a half-drawn single-buffered frame.
++    void latchHostPresentationFrameFromGuest(uint64_t vsyncTick);
++    // True while the guest latches frames itself; the host should then only upload them.
++    bool guestDrivesPresentation(uint64_t currentVSyncTick) const;
++    // Converts the VRAM copy taken by the guest, if a new one is waiting. Host thread only.
++    bool presentPendingGuestFrame();
++    uint64_t hostPresentationSerial() const { return m_hostPresentationSerial.load(std::memory_order_acquire); }
+     bool copyLatchedHostPresentationFrame(std::vector<uint8_t> &outPixels,
+                                           uint32_t &outWidth,
+                                           uint32_t &outHeight,
+@@ -173,6 +182,7 @@ private:
+     GSPrimitiveBatch buildDrawBatch(int vertexCount) const;
+     void updatePreferredDisplaySourceForDraw(const GSPrimitiveBatch &batch);
+     GSPresentationRequest buildPresentationRequestUnlocked() const;
++    void storeHostPresentationFrame(PresentationFrame &&frame);
+ 
+ 
+     GSContext &activeContext();
+@@ -229,6 +239,12 @@ private:
+     uint32_t m_hostPresentationSourceFbp = 0;
+     bool m_hostPresentationUsedPreferred = false;
+     bool m_hasHostPresentationFrame = false;
++    std::atomic<uint64_t> m_hostPresentationSerial{0};
++    std::atomic<uint64_t> m_lastGuestLatchTick{UINT64_MAX};
++    std::mutex m_guestFrameMutex;
++    std::vector<uint8_t> m_guestFrameVram;
++    GSPresentationRequest m_guestFrameRequest{};
++    bool m_guestFramePending = false;
+     uint64_t m_nativeImageUploadCount = 0;
+     uint64_t m_nativePackedGIFPacketCount = 0;
+ 
+diff --git a/ps2xRuntime/src/lib/Kernel/Syscalls/Interrupt.cpp b/ps2xRuntime/src/lib/Kernel/Syscalls/Interrupt.cpp
+index 2c98016..a8d2b0d 100644
+--- a/ps2xRuntime/src/lib/Kernel/Syscalls/Interrupt.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Syscalls/Interrupt.cpp
+@@ -78,6 +78,8 @@ namespace ps2_syscalls
+     void WaitVSyncTick(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, int fixedResult)
+     {
+         EeScheduler &ee = scheduler(rdram, ctx, runtime);
++        // The guest finished its frame; latch it now instead of mid-draw from the host thread.
++        runtime->gs().latchHostPresentationFrameFromGuest(ee.currentVSyncTick());
+         ee.waitVSync(ee.currentVSyncTick(), fixedResult);
+     }
+ 
+diff --git a/ps2xRuntime/src/lib/gs/gs_frontend.cpp b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
+index 9281d5f..a13b32c 100644
+--- a/ps2xRuntime/src/lib/gs/gs_frontend.cpp
++++ b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
+@@ -551,6 +551,11 @@ void GS::latchHostPresentationFrame()
+         }
+     }
+ 
++    storeHostPresentationFrame(std::move(frame));
++}
++
++void GS::storeHostPresentationFrame(PresentationFrame &&frame)
++{
+     const bool hasFrame = static_cast<bool>(frame);
+     const uint32_t displayFbp = frame.displayFbp;
+     const uint32_t sourceFbp = frame.sourceFbp;
+@@ -567,6 +572,7 @@ void GS::latchHostPresentationFrame()
+         m_hostPresentationUsedPreferred = usedPreferred;
+         m_hasHostPresentationFrame = hasFrame;
+     }
++    m_hostPresentationSerial.fetch_add(1u, std::memory_order_acq_rel);
+ 
+     if (hasFrame)
+     {
+@@ -575,6 +581,60 @@ void GS::latchHostPresentationFrame()
+     }
+ }
+ 
++void GS::latchHostPresentationFrameFromGuest(uint64_t vsyncTick)
++{
++    // Only copy VRAM here (guest thread); the display conversion runs on the host thread.
++    GSPresentationRequest request{};
++    {
++        std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
++        if (!m_backend || !m_privRegs)
++            return;
++        request = buildPresentationRequestUnlocked();
++    }
++    {
++        std::lock_guard<std::mutex> backendLock(m_backendLifetimeMutex);
++        if (!m_backend)
++            return;
++        m_backend->Flush();
++        m_backend->Sync(GSSyncReason::Presentation);
++        std::lock_guard<std::mutex> guestLock(m_guestFrameMutex);
++        m_backend->SnapshotVram(m_guestFrameVram);
++        m_guestFrameRequest = request;
++        m_guestFramePending = true;
++    }
++    m_lastGuestLatchTick.store(vsyncTick, std::memory_order_release);
++}
++
++bool GS::presentPendingGuestFrame()
++{
++    thread_local std::vector<uint8_t> snapshot;
++    GSPresentationRequest request{};
++    {
++        std::lock_guard<std::mutex> guestLock(m_guestFrameMutex);
++        if (!m_guestFramePending)
++            return false;
++        snapshot.swap(m_guestFrameVram);
++        request = m_guestFrameRequest;
++        m_guestFramePending = false;
++    }
++    if (snapshot.empty())
++        return false;
++
++    thread_local GSCpuBackend converter;
++    converter.Initialize(snapshot.data(), static_cast<uint32_t>(snapshot.size()));
++    storeHostPresentationFrame(converter.PresentFromLocalMemory(request));
++    return true;
++}
++
++bool GS::guestDrivesPresentation(uint64_t currentVSyncTick) const
++{
++    // Fall back to host-side latching when the guest stops waiting on vsync (loading, other wait paths).
++    constexpr uint64_t kGuestLatchTimeoutTicks = 4u;
++    const uint64_t lastTick = m_lastGuestLatchTick.load(std::memory_order_acquire);
++    return lastTick != UINT64_MAX && currentVSyncTick >= lastTick &&
++           currentVSyncTick - lastTick <= kGuestLatchTimeoutTicks;
++}
++
+ bool GS::copyLatchedHostPresentationFrame(std::vector<uint8_t> &outPixels,
+                                           uint32_t &outWidth,
+                                           uint32_t &outHeight,
+diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
+index 45cb9d2..1e01dc5 100644
+--- a/ps2xRuntime/src/lib/ps2_runtime.cpp
++++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
+@@ -386,15 +386,22 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
+     static std::vector<uint8_t> s_scratch;
+     static std::vector<uint8_t> s_uploadBuffer(DEFAULT_FB_SIZE, 0u);
+ 
++    static uint64_t s_lastUploadedSerial = std::numeric_limits<uint64_t>::max();
+     const uint64_t currentTick = rt->eeScheduler().currentVSyncTick();
+-    const bool needsLatch = !s_hasLatchedInitialFrame || currentTick != s_lastPresentationTick;
++    const bool guestLatches = rt->gs().guestDrivesPresentation(currentTick);
++    const bool needsLatch = !guestLatches && (!s_hasLatchedInitialFrame || currentTick != s_lastPresentationTick);
+     if (needsLatch)
+     {
+         rt->gs().latchHostPresentationFrame();
+         s_lastPresentationTick = currentTick;
+         s_hasLatchedInitialFrame = true;
+     }
+-    else if (s_hasUploadedFrame)
++    else if (guestLatches)
++    {
++        rt->gs().presentPendingGuestFrame();
++    }
++    const uint64_t latchedSerial = rt->gs().hostPresentationSerial();
++    if (latchedSerial == s_lastUploadedSerial && s_hasUploadedFrame)
+     {
+         outWidth = (s_lastWidth != 0u) ? s_lastWidth : FB_WIDTH;
+         outHeight = (s_lastHeight != 0u) ? s_lastHeight : DEFAULT_DISPLAY_HEIGHT;
+@@ -475,6 +482,7 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
+     outWidth = width;
+     outHeight = height;
+     s_hasUploadedFrame = true;
++    s_lastUploadedSerial = latchedSerial;
+ }
+ 
+ PS2Runtime::PS2Runtime()
+-- 
+2.56.1.windows.2
+
