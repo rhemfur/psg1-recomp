@@ -50,7 +50,7 @@ git clone https://github.com/ran-j/PS2Recomp
 cd PS2Recomp
 git checkout e563698
 git submodule update --init --recursive
-git am ..\psg1-recomp\patches\ps2recomp\*.patch
+git am (Get-ChildItem ..\psg1-recomp\patches\ps2recomp\*.patch | Sort-Object Name).FullName
 $env:PATH = "C:\msys64\clang64\bin;$env:PATH"
 cmake -S . -B out/clang -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
 ninja -C out/clang ps2_recomp
