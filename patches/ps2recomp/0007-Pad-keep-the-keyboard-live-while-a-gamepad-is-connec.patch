@@ -1,0 +1,29 @@
+From 9d245b2f05898216857ee41e9be3be7000744b3d Mon Sep 17 00:00:00 2001
+From: rhemfur <30002829+rhemfur@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 01:22:19 +0000
+Subject: [PATCH 7/7] Pad: keep the keyboard live while a gamepad is connected
+
+PSPadBackend read either the first gamepad or the keyboard. With an idle Bluetooth controller paired, every key press was ignored.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ ps2xRuntime/src/lib/ps2_pad.cpp | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/ps2xRuntime/src/lib/ps2_pad.cpp b/ps2xRuntime/src/lib/ps2_pad.cpp
+index 8590f14..ca0e14a 100644
+--- a/ps2xRuntime/src/lib/ps2_pad.cpp
++++ b/ps2xRuntime/src/lib/ps2_pad.cpp
+@@ -87,7 +87,8 @@ bool PSPadBackend::readState(int /*port*/, int /*slot*/, uint8_t *data, size_t s
+         data[4] = static_cast<uint8_t>(128 + rx * 127);
+         data[5] = static_cast<uint8_t>(128 + ry * 127);
+     }
+-    else
++
++    // The keyboard stays live with a gamepad connected (e.g. an idle Bluetooth controller).
+     {
+         if (IsKeyDown(KEY_UP) || IsKeyDown(KEY_W))
+             clearBit(PAD_UP);
+-- 
+2.56.1.windows.2
+

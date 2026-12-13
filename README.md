@@ -39,7 +39,7 @@ tools below should get you up to speed quickly.
   `SLPM_623.62`, `SYSTEM.CNF`, `*.DAT` and the `MODULE/` folder.
 - Windows with [MSYS2](https://www.msys2.org/) `clang64` (clang++, cmake, ninja). MSVC should also work,
   since that is what PS2Recomp mainly targets, but it has not been tried here.
-- A PS2Recomp checkout at commit `e563698` with the patches in `patches/ps2recomp/` applied.
+- A PS2Recomp checkout at commit `a25c97a` with the patches in `patches/ps2recomp/` applied.
 - Optional, to regenerate the function map: Ghidra 12.2 with the
   [ghidra-emotionengine-reloaded](https://github.com/chaoticgd/ghidra-emotionengine-reloaded) extension.
 
@@ -48,7 +48,7 @@ tools below should get you up to speed quickly.
 ```powershell
 git clone https://github.com/ran-j/PS2Recomp
 cd PS2Recomp
-git checkout e563698
+git checkout a25c97a
 git submodule update --init --recursive
 git am (Get-ChildItem ..\psg1-recomp\patches\ps2recomp\*.patch | Sort-Object Name).FullName
 $env:PATH = "C:\msys64\clang64\bin;$env:PATH"
@@ -76,7 +76,7 @@ screen.
 |---|---|
 | `config/psg1.toml` | Recompiler config: SDK stubs bound by address, extra entry points, jump tables |
 | `config/ghidra_functions.csv` | Function boundaries exported from Ghidra (R5900 language) |
-| `patches/ps2recomp/` | Runtime fixes this game needs, as `git am` patches against PS2Recomp `e563698` |
+| `patches/ps2recomp/` | Runtime fixes this game needs, as `git am` patches against PS2Recomp `a25c97a` |
 | `src/` | Small additions linked into the game executable |
 | `tools/find_pointer_entries.py` | Finds code pointers in data tables that the function map misses |
 | `tools/play.ps1` | Drives the game with key presses and saves F12 screenshots |
@@ -123,22 +123,28 @@ Game config:
   addresses Ghidra had only as labels. `tools/find_pointer_entries.py` scans the data sections for code
   pointer tables and lists every target that is not a function start; its 91 results are in `entry_points`.
 
-Runtime fixes (`patches/ps2recomp/`):
+Runtime fixes (`patches/ps2recomp/`, against PS2Recomp `a25c97a`):
 
-1. **Scratchpad DMA addressing.** DMAC addresses with bit 31 set point into scratchpad. libgp builds its GIF
-   chains at SPR offset 0 (`TADR=0x80000000`), which the runtime read from RDRAM, so no draw reached the GIF.
-2. **`TEST.ZTE=0`.** The game never writes `TEST_1`, so `ZTE=0` and `ZTST=NEVER`. The CPU GS backend applied
-   ZTST anyway and rejected every pixel; `ZTE=0` now disables the depth test.
-3. **Presentation latch.** The game draws into a single framebuffer (left 512 pixels, then the right
-   128-pixel strip and the dialogue box). The host thread latched VRAM every vsync and sometimes caught a
-   half-drawn frame. `WaitVSyncTick` (the `sceGsSyncV` stub) now copies VRAM on the guest thread after the
-   frame is done; the host thread only converts it.
-4. **4:3 output.** The window kept the framebuffer's pixel aspect, so 640x224 fields showed at half height
-   with black bars; frames are now shown in a 4:3 box.
-5. **Sprite mirroring.** Sprites drawn right-to-left or bottom-to-top lost their texture mirroring, so the
-   right and bottom dialogue box borders faced the wrong way.
+1. **`TEST.ZTE=0`.** The game never writes `TEST_1`, so `ZTE=0` and `ZTST=NEVER`. The CPU GS backend applied
+   ZTST anyway and rejected every pixel; `ZTE=0` now disables the depth test. Same fix as upstream PR #280.
+2. **Sprite mirroring.** Sprites drawn right-to-left or bottom-to-top lost their texture mirroring, so the
+   right and bottom dialogue box borders faced the wrong way. Same idea as upstream PRs #281 and #377.
+3. **4:3 output.** The window kept the framebuffer's pixel aspect, so 640x224 fields showed at half height
+   with black bars; frames are now shown in a 4:3 box. Related to upstream PRs #177, #344 and #375.
+4. **Kernel-area invocation stacks** (patches 0003-0006, upstream PR #413 by Ethan Hurst, unchanged). The
+   game's crt0 puts the main stack at `0x1F00000` with size `0x100000`, exactly the top-of-RAM area the
+   runtime carved its callback stacks from, so startup failed with "EE invocation stack space exhausted".
+5. **Keyboard with a gamepad connected.** The runtime read either the gamepad or the keyboard; an idle
+   Bluetooth controller made every key press disappear.
 
-The plan is to offer these fixes to PS2Recomp upstream.
+Fixed upstream since the first version of this port:
+
+- **Scratchpad DMA addressing** (PR #313): libgp builds its GIF chains at SPR offset 0
+  (`TADR=0x80000000`), which the runtime used to read from RDRAM.
+- **Half-drawn frames**: the game draws into a single framebuffer, and the host used to latch VRAM in the
+  middle of a frame. The rewritten GS backend now captures the frame at each vblank in stream order.
+
+Patches 1 to 3 are dropped as soon as their upstream PRs are merged.
 
 ## Legal
 

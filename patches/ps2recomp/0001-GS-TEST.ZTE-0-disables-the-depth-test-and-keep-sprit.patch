@@ -1,0 +1,85 @@
+From 849028298b6d06c0314517fa1fd01a47c5f58320 Mon Sep 17 00:00:00 2001
+From: rhemfur <30002829+rhemfur@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 01:16:07 +0000
+Subject: [PATCH 1/7] GS: TEST.ZTE=0 disables the depth test and keep sprite
+ UVs with their vertex
+
+Games that never program TEST (SLPM-62362) have ZTE=0 and ZTST=NEVER; the CPU backend applied ZTST anyway and rejected every pixel. ZTE=0 now passes every pixel and skips the Z write. Sprites given right-to-left or bottom-to-top also lost their mirroring because only the corners were sorted; their UVs are swapped with them now.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp | 22 +++++++++++++++++-----
+ 1 file changed, 17 insertions(+), 5 deletions(-)
+
+diff --git a/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp b/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
+index f42ccda..f0d5cd9 100644
+--- a/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
++++ b/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
+@@ -2361,6 +2361,8 @@ struct GSCpuBackend::PixelPipeline
+     u32 zbp = 0;
+     u32 zpsm = 0;
+     uint32_t ztestMethod = 0;
++    // TEST.ZTE=0: every pixel passes and Z is not written.
++    bool depthTestEnabled = true;
+     bool destinationAlphaTestNeedsRead = false;
+     bool framebuffer16 = false;
+     bool fbaSetsAlpha = false;
+@@ -2674,7 +2676,7 @@ PS2_FORCE_INLINE bool GSCpuBackend::WritePixelFor(const PixelPipeline &pipe, int
+         }
+     }
+ 
+-    if (writeMask.writeDepth && !ctx.zbuf.zmask)
++    if (pipe.depthTestEnabled && writeMask.writeDepth && !ctx.zbuf.zmask)
+     {
+         if (hasDepthOffset)
+         {
+@@ -2901,7 +2903,7 @@ uint32_t GSCpuBackend::WriteSpanFor(const PixelPipeline &pipe, int y, SpanPixels
+                 RecordUndo(pipe, framePixel, x, y);
+             writeTarget(fpsm, framePixel, pixel);
+         }
+-        if (writeDepth && !ctx.zbuf.zmask)
++        if (pipe.depthTestEnabled && writeDepth && !ctx.zbuf.zmask)
+         {
+             uint8_t *depthPixel = m_vram + depthOff[i];
+             if (pipe.undo)
+@@ -2933,7 +2935,9 @@ GSCpuBackend::PixelPipeline GSCpuBackend::MakePixelPipeline(const GSDrawState &s
+     pipe.fpsm = ctx.frame.psm;
+     pipe.zbp = GSInternal::framePageBaseToBlock(ctx.zbuf.zbp);
+     pipe.zpsm = ctx.zbuf.psm;
+-    pipe.ztestMethod = static_cast<uint32_t>((ctx.test >> 17) & 3u);
++    // Games that never program TEST rely on ZTE=0 disabling the depth test, whatever ZTST holds.
++    pipe.depthTestEnabled = ((ctx.test >> 16) & 1u) != 0u;
++    pipe.ztestMethod = pipe.depthTestEnabled ? static_cast<uint32_t>((ctx.test >> 17) & 3u) : 1u;
+     pipe.destinationAlphaTestNeedsRead = ((ctx.test >> 14) & 0x1u) != 0u &&
+                                          (pipe.fpsm == GS_PSM_CT32 || pipe.fpsm == GS_PSM_CT16 || pipe.fpsm == GS_PSM_CT16S);
+     pipe.framebuffer16 = bitsPerPixel(pipe.fpsm) == 16;
+@@ -3192,9 +3196,13 @@ void GSCpuBackend::DrawSprite(const GSPrimitiveBatch &batch, const RasterContext
+     int y1 = static_cast<int>(v1.y) - ofy;
+     u32 z1 = static_cast<u32>(v1.z);
+ 
+-    if (x0 > x1)
++    // Texture coordinates stay attached to their vertex: a sprite given right-to-left or
++    // bottom-to-top is drawn mirrored, which games use to reuse one border piece for both sides.
++    const bool flipX = x0 > x1;
++    const bool flipY = y0 > y1;
++    if (flipX)
+         std::swap(x0, x1);
+-    if (y0 > y1)
++    if (flipY)
+         std::swap(y0, y1);
+ 
+     const int unclippedX0 = x0;
+@@ -3246,6 +3254,10 @@ void GSCpuBackend::DrawSprite(const GSPrimitiveBatch &batch, const RasterContext
+             u1f = (v1.s / q1) * static_cast<float>(texW);
+             v1f = (v1.t / q1) * static_cast<float>(texH);
+         }
++        if (flipX)
++            std::swap(u0f, u1f);
++        if (flipY)
++            std::swap(v0f, v1f);
+ 
+         float spriteW = static_cast<float>(spanX);
+         float spriteH = static_cast<float>(spanY);
+-- 
+2.56.1.windows.2
+

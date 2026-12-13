@@ -1,9 +1,9 @@
-From 3eae3d4a7c97e92cde9ebda3bed31031018b4e47 Mon Sep 17 00:00:00 2001
+From 16d4f4e17b971b79b0681c047ce31f34f4a0c16b Mon Sep 17 00:00:00 2001
 From: rhemfur <30002829+rhemfur@users.noreply.github.com>
-Date: Sun, 8 Nov 2026 19:02:03 +0000
-Subject: [PATCH 3/4] Present frames in a 4:3 box
+Date: Sun, 13 Dec 2026 01:16:07 +0000
+Subject: [PATCH 2/7] Present frames in a 4:3 box
 
-The window scaled the framebuffer keeping its pixel aspect, so 640x224 field-mode frames showed at half height with black bars. The PS2 always outputs a 4:3 picture; fit that instead.
+The window kept the framebuffer's pixel aspect, so 640x224 field-mode frames showed at half height with black bars. The PS2 always outputs a 4:3 picture; fit that instead.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
@@ -11,10 +11,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 5 insertions(+), 3 deletions(-)
 
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index 1e01dc5..2573b51 100644
+index e60e0ba..d2fa39b 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
-@@ -2438,9 +2438,11 @@ void PS2Runtime::run()
+@@ -2549,9 +2549,11 @@ void PS2Runtime::run()
          const float srcHeight = static_cast<float>(std::max<uint32_t>(1u, presentHeight));
          const float screenWidth = static_cast<float>(GetScreenWidth());
          const float screenHeight = static_cast<float>(GetScreenHeight());

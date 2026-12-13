@@ -1,0 +1,26 @@
+From e16937700daacbf7b73d09142346c15c66638811 Mon Sep 17 00:00:00 2001
+From: Ethan Hurst <ethan@hursty.co.nz>
+Date: Thu, 29 Oct 2026 22:08:08 +1000
+Subject: [PATCH 3/7] Track a kernel-area region for EE invocation stacks
+
+---
+ ps2xRuntime/include/ps2_runtime.h | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/ps2xRuntime/include/ps2_runtime.h b/ps2xRuntime/include/ps2_runtime.h
+index 06d1dc1..df578a4 100644
+--- a/ps2xRuntime/include/ps2_runtime.h
++++ b/ps2xRuntime/include/ps2_runtime.h
+@@ -518,6 +518,9 @@ private:
+     bool m_guestHeapConfigured = false;
+     uint32_t m_asyncCallbackStackFloor = 0x01F00000u;
+     uint32_t m_asyncCallbackStackTop = PS2_RAM_SIZE;
++    uint32_t m_asyncCallbackStackLowFloor = 0x00080000u;
++    uint32_t m_asyncCallbackStackLowTop = 0x00100000u;
++    bool m_asyncCallbackStackFallbackLogged = false;
+ 
+     std::atomic<uint32_t> m_missingFunctionPolicy{static_cast<uint32_t>(MissingFunctionPolicy::ContinueToTarget)};
+     std::atomic<uint32_t> m_missingFunctionReports{0};
+-- 
+2.56.1.windows.2
+
