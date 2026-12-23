@@ -5,9 +5,9 @@ through static recompilation with [PS2Recomp](https://github.com/ran-j/PS2Recomp
 Brazilian Portuguese translation planned.
 
 **Status: in progress.** The recompiled game boots, shows the SEGA AGES logo, the title screen and the
-start/continue menu, plays the whole opening event with its dialogue boxes, and reaches the first town.
-It is not playable yet: the player sprite is not drawn on the map and the field menu is broken (see
-[Help wanted](#help-wanted)).
+start/continue menu, plays the whole opening event with its dialogue boxes, and reaches the first town,
+where walking, the field menu and saving and loading work. Nothing past the first town has been tested yet,
+battles included (see [Help wanted](#help-wanted)).
 
 | Start menu | Opening event |
 |---|---|
@@ -19,14 +19,9 @@ No game files are included or will ever be accepted. You need your own copy of t
 
 These are the open problems, roughly in the order they block play. Issues and pull requests are welcome.
 
-1. **Player sprite missing on the town map.** The map draws and scrolls with the arrow keys, but the
-   character is not drawn. Likely a GS primitive or texture path the CPU backend handles differently from
-   the sprites used by the event screens.
-2. **Field menu (Triangle) is broken.** Only the name and "LV" are drawn, with dark horizontal stripes where
-   the windows should be.
-3. **Battles are untested.** Nobody has reached a random encounter yet.
-4. **Intro movie.** The game reads `cdrom0:\D3P.PSS` (IPU MPEG); untested.
-5. **Translation hooks.** Dialogue is Shift-JIS text in `EVENT.DAT` (LZ-compressed, decompressed by the
+1. **Battles are untested.** Nobody has reached a random encounter yet.
+2. **Intro movie.** The game reads `cdrom0:\D3P.PSS` (IPU MPEG); untested.
+3. **Translation hooks.** Dialogue is Shift-JIS text in `EVENT.DAT` (LZ-compressed, decompressed by the
    game itself); menus and item names are in the ELF. The plan is to hook text decoding in the port and load
    strings from `lang/<locale>/*.json`, starting from the PSCave English script, then PT-BR.
 
@@ -82,6 +77,7 @@ screen.
 | `tools/play.ps1` | Drives the game with key presses and saves F12 screenshots |
 | `tools/run-capture.ps1` | Runs the game for a while and captures its window |
 | `tools/gifdecode.py` | Decodes raw GIF packet dumps |
+| `tools/gifdraws.py` | Lists the draws and uploads in a recorded GIF stream |
 | `tools/vramview.py` | Renders a PSMCT32/24 region of a 4 MB GS VRAM dump to PNG |
 
 Regenerate the function map:
@@ -136,13 +132,20 @@ Runtime fixes (`patches/ps2recomp/`, against PS2Recomp `a25c97a`):
    runtime carved its callback stacks from, so startup failed with "EE invocation stack space exhausted".
 5. **Keyboard with a gamepad connected.** The runtime read either the gamepad or the keyboard; an idle
    Bluetooth controller made every key press disappear.
+6. **Memory card descriptors.** The game writes the first block of a new save with a descriptor it has not
+   stored yet, which is 0. That works on a PS2 because mcman counts from 0; the runtime counted from 1, so
+   the game reported that no card was inserted. Saves live in `game/mc0/`.
+7. **Full-height rendering.** The game squeezes 448-line art into 640x224 fields and shifts them by half a
+   line for the TV to interlace. `src/game_override.cpp` turns on an opt-in mode that draws all 448 lines in
+   every frame, without the shift.
 
 Fixed upstream since the first version of this port:
 
 - **Scratchpad DMA addressing** (PR #313): libgp builds its GIF chains at SPR offset 0
   (`TADR=0x80000000`), which the runtime used to read from RDRAM.
 - **Half-drawn frames**: the game draws into a single framebuffer, and the host used to latch VRAM in the
-  middle of a frame. The rewritten GS backend now captures the frame at each vblank in stream order.
+  middle of a frame. The rewritten GS backend now captures the frame at each vblank in stream order. This was
+  also why the player sprite and the field menu windows were missing.
 
 Patches 1 to 3 are dropped as soon as their upstream PRs are merged.
 

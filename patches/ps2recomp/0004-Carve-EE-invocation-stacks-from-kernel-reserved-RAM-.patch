@@ -1,7 +1,7 @@
 From e5527bd572c037e4d1e87c3a1943c12ac6e16ae5 Mon Sep 17 00:00:00 2001
 From: Ethan Hurst <ethan@hursty.co.nz>
 Date: Thu, 29 Oct 2026 22:08:08 +1000
-Subject: [PATCH 4/7] Carve EE invocation stacks from kernel-reserved RAM
+Subject: [PATCH 4/9] Carve EE invocation stacks from kernel-reserved RAM
  before the top of RAM
 
 ---

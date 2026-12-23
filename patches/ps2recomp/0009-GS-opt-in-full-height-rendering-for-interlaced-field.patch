@@ -1,0 +1,84 @@
+From 2727c4f77a36849ce47b7e4bedd765d0735d3682 Mon Sep 17 00:00:00 2001
+From: rhemfur <30002829+rhemfur@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 02:06:49 +0000
+Subject: [PATCH 9/9] GS: opt-in full-height rendering for interlaced field
+ games
+
+Games such as SLPM-62362 render 640x224 fields and shift XYOFFSET by half a line per field. With g_gsProgressiveFields set by a game override, draws to the displayed buffer are doubled vertically without the shift, so each frame holds all 448 lines instead of a stretched field.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ ps2xRuntime/include/runtime/gs/gs_types.h |  7 +++++++
+ ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp |  5 +++++
+ ps2xRuntime/src/lib/gs/gs_frontend.cpp    | 14 ++++++++++++++
+ 3 files changed, 26 insertions(+)
+
+diff --git a/ps2xRuntime/include/runtime/gs/gs_types.h b/ps2xRuntime/include/runtime/gs/gs_types.h
+index 836a3ff..863cbec 100644
+--- a/ps2xRuntime/include/runtime/gs/gs_types.h
++++ b/ps2xRuntime/include/runtime/gs/gs_types.h
+@@ -2,6 +2,7 @@
+ 
+ #include <cstddef>
+ #include <array>
++#include <atomic>
+ #include <cstdint>
+ #include <vector>
+ 
+@@ -274,6 +275,12 @@ struct GSTransferSnapshot
+     size_t localToHostPendingBytes = 0;
+ };
+ 
++// Opt-in for games that render interlaced fields (e.g. 640x224) into one buffer and shift XYOFFSET by
++// half a line per field: draws to the displayed buffer are doubled vertically without the shift, so
++// every frame holds all the lines a TV would show over two fields. The game must leave VRAM free
++// below its field buffer.
++inline std::atomic<bool> g_gsProgressiveFields{false};
++
+ struct GSPresentationRequest
+ {
+     uint64_t pmode = 0;
+diff --git a/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp b/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
+index f0d5cd9..2978729 100644
+--- a/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
++++ b/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
+@@ -4272,6 +4272,11 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
+     uint32_t width1 = 0u, height1 = 0u, width2 = 0u, height2 = 0u;
+     decodeDisplaySize(request.display1, width1, height1);
+     decodeDisplaySize(request.display2, width2, height2);
++    if (g_gsProgressiveFields.load(std::memory_order_relaxed))
++    {
++        height1 = std::min<uint32_t>(height1 * 2u, kHostFrameHeight);
++        height2 = std::min<uint32_t>(height2 * 2u, kHostFrameHeight);
++    }
+     const bool valid1 = pmode.enableCrt1 && hasDisplaySetup(request.display1, displayFrame1);
+     const bool valid2 = pmode.enableCrt2 && hasDisplaySetup(request.display2, displayFrame2);
+     if (!valid1 && !valid2)
+diff --git a/ps2xRuntime/src/lib/gs/gs_frontend.cpp b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
+index 9281d5f..25f2d54 100644
+--- a/ps2xRuntime/src/lib/gs/gs_frontend.cpp
++++ b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
+@@ -1682,6 +1682,20 @@ GSPrimitiveBatch GS::buildDrawBatch(int vertexCount) const
+     for (int i = 0; i < batch.vertexCount; ++i)
+         batch.vertices[static_cast<size_t>(i)] = m_vtxQueue[i];
+     batch.state.context = m_ctx[m_prim.ctxt ? 1 : 0];
++    if (g_gsProgressiveFields.load(std::memory_order_relaxed) && m_privRegs &&
++        batch.state.context.frame.fbp == static_cast<uint32_t>(m_privRegs->dispfb1 & 0x1FFu))
++    {
++        GSContext &ctx = batch.state.context;
++        ctx.xyoffset.ofy = static_cast<uint16_t>(ctx.xyoffset.ofy & ~0xFu);
++        const float originY = static_cast<float>(ctx.xyoffset.ofy >> 4);
++        for (int i = 0; i < batch.vertexCount; ++i)
++        {
++            GSVertex &vertex = batch.vertices[static_cast<size_t>(i)];
++            vertex.y = originY + (vertex.y - originY) * 2.0f;
++        }
++        ctx.scissor.y0 = static_cast<uint16_t>(ctx.scissor.y0 * 2u);
++        ctx.scissor.y1 = static_cast<uint16_t>(ctx.scissor.y1 * 2u + 1u);
++    }
+     batch.state.prim = m_prim;
+     batch.state.texa = m_texa;
+     batch.state.texclut = m_texclut;
+-- 
+2.56.1.windows.2
+

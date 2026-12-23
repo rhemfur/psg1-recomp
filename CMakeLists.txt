@@ -26,9 +26,10 @@ file(GLOB PSG1_GENERATED_SRC CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/gene
 add_executable(psg1
     ${PSG1_GENERATED_SRC}
     ${PS2RECOMP_DIR}/ps2xRuntime/src/main.cpp
+    src/game_override.cpp
     src/unbuffered_stdio.cpp
 )
-set_source_files_properties(src/unbuffered_stdio.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION TRUE)
+set_source_files_properties(src/game_override.cpp src/unbuffered_stdio.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION TRUE)
 
 # Generated headers must win over the empty ones shipped in ps2xRuntime/include
 target_include_directories(psg1 BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/generated")

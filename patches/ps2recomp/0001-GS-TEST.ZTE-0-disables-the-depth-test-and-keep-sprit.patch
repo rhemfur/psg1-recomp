@@ -1,7 +1,7 @@
 From 849028298b6d06c0314517fa1fd01a47c5f58320 Mon Sep 17 00:00:00 2001
 From: rhemfur <30002829+rhemfur@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 01:16:07 +0000
-Subject: [PATCH 1/7] GS: TEST.ZTE=0 disables the depth test and keep sprite
+Subject: [PATCH 1/9] GS: TEST.ZTE=0 disables the depth test and keep sprite
  UVs with their vertex
 
 Games that never program TEST (SLPM-62362) have ZTE=0 and ZTST=NEVER; the CPU backend applied ZTST anyway and rejected every pixel. ZTE=0 now passes every pixel and skips the Z write. Sprites given right-to-left or bottom-to-top also lost their mirroring because only the corners were sorted; their UVs are swapped with them now.

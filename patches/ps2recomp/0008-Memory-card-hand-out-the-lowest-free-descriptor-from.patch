@@ -1,0 +1,123 @@
+From a0ace67c22d29cb37cbf30c7c3ee9561dc129839 Mon Sep 17 00:00:00 2001
+From: rhemfur <30002829+rhemfur@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 02:06:49 +0000
+Subject: [PATCH 8/9] Memory card: hand out the lowest free descriptor from 0
+
+mcman numbers descriptors from 0 and reuses the lowest free one. SLPM-62362 writes the first block of a new save with a descriptor it has not stored yet (0), so with descriptors counted from 1 the write failed and the game reported that no memory card was inserted.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../src/lib/Kernel/Stubs/MemoryCard.cpp       | 22 +++++--------------
+ ps2xRuntime/src/lib/Kernel/Stubs/MemoryCard.h |  1 -
+ ps2xRuntime/src/lib/ps2_debug_panel.cpp       |  3 +--
+ ps2xTest/src/ps2_runtime_io_tests.cpp         |  2 +-
+ 4 files changed, 8 insertions(+), 20 deletions(-)
+
+diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/MemoryCard.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/MemoryCard.cpp
+index 564d873..c0de7b7 100644
+--- a/ps2xRuntime/src/lib/Kernel/Stubs/MemoryCard.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Stubs/MemoryCard.cpp
+@@ -83,7 +83,6 @@ namespace ps2_stubs
+         };
+ 
+         std::mutex g_mcStateMutex;
+-        int32_t g_mcNextFd = 1;
+         int32_t g_mcLastCmd = 0;
+         bool g_mcCommandPending = false;
+         int32_t g_mcLastResult = 0;
+@@ -410,21 +409,15 @@ namespace ps2_stubs
+                 return kMcResultUpLimitHandle;
+             }
+ 
+-            for (int attempt = 0; attempt < 0x10000; ++attempt)
++            // mcman hands out the lowest free descriptor starting at 0, and games depend on it:
++            // SLPM-62362 writes its save's first block with a descriptor it never stored (0).
++            for (int32_t fd = 0; fd < static_cast<int32_t>(kMcMaxOpenFiles); ++fd)
+             {
+-                if (g_mcNextFd <= 0)
++                if (g_mcFiles.find(fd) == g_mcFiles.end())
+                 {
+-                    g_mcNextFd = 1;
++                    g_mcFiles.emplace(fd, McOpenFile{file, port, hostPath});
++                    return fd;
+                 }
+-
+-                const int32_t fd = g_mcNextFd++;
+-                if (g_mcFiles.find(fd) != g_mcFiles.end())
+-                {
+-                    continue;
+-                }
+-
+-                g_mcFiles.emplace(fd, McOpenFile{file, port, hostPath});
+-                return fd;
+             }
+ 
+             return kMcResultUpLimitHandle;
+@@ -482,7 +475,6 @@ namespace ps2_stubs
+     {
+         MemoryCardDebugSnapshot snapshot{};
+         std::lock_guard<std::mutex> lock(g_mcStateMutex);
+-        snapshot.nextFd = g_mcNextFd;
+         snapshot.lastCmd = g_mcLastCmd;
+         snapshot.lastResult = g_mcLastResult;
+         snapshot.cvFileCursor = g_cvMcFileCursor;
+@@ -634,7 +626,6 @@ namespace ps2_stubs
+         {
+             std::lock_guard<std::mutex> lock(g_mcStateMutex);
+             closeMcFilesLocked();
+-            g_mcNextFd = 1;
+             g_mcLastCmd = 0;
+             g_mcLastResult = 0;
+             g_mcCommandPending = false;
+@@ -921,7 +912,6 @@ namespace ps2_stubs
+         {
+             std::lock_guard<std::mutex> lock(g_mcStateMutex);
+             closeMcFilesLocked();
+-            g_mcNextFd = 1;
+             g_mcLastCmd = 0;
+             g_mcLastResult = 0;
+             g_mcCommandPending = false;
+diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/MemoryCard.h b/ps2xRuntime/src/lib/Kernel/Stubs/MemoryCard.h
+index 2a71bb2..32aec4f 100644
+--- a/ps2xRuntime/src/lib/Kernel/Stubs/MemoryCard.h
++++ b/ps2xRuntime/src/lib/Kernel/Stubs/MemoryCard.h
+@@ -28,7 +28,6 @@ namespace ps2_stubs
+ 
+     struct MemoryCardDebugSnapshot
+     {
+-        int32_t nextFd = 0;
+         int32_t lastCmd = 0;
+         int32_t lastResult = 0;
+         int32_t cvFileCursor = 0;
+diff --git a/ps2xRuntime/src/lib/ps2_debug_panel.cpp b/ps2xRuntime/src/lib/ps2_debug_panel.cpp
+index c9aa2c6..2d51996 100644
+--- a/ps2xRuntime/src/lib/ps2_debug_panel.cpp
++++ b/ps2xRuntime/src/lib/ps2_debug_panel.cpp
+@@ -1882,10 +1882,9 @@ namespace
+ 
+         const ps2_stubs::MemoryCardDebugSnapshot mc = ps2_stubs::getMemoryCardDebugSnapshot();
+         ImGui::SeparatorText("Memory card state");
+-        ImGui::Text("lastCmd=0x%X lastResult=%d nextFd=%d cvCursor=%d openFiles=%zu",
++        ImGui::Text("lastCmd=0x%X lastResult=%d cvCursor=%d openFiles=%zu",
+                     mc.lastCmd,
+                     mc.lastResult,
+-                    mc.nextFd,
+                     mc.cvFileCursor,
+                     mc.openFiles.size());
+ 
+diff --git a/ps2xTest/src/ps2_runtime_io_tests.cpp b/ps2xTest/src/ps2_runtime_io_tests.cpp
+index 63ea0ac..baebbb5 100644
+--- a/ps2xTest/src/ps2_runtime_io_tests.cpp
++++ b/ps2xTest/src/ps2_runtime_io_tests.cpp
+@@ -516,7 +516,7 @@ void register_ps2_runtime_io_tests()
+             t.Equals(getRegS32(&test.ctx, 2), 0, "sceMcOpen should dispatch successfully");
+ 
+             const int32_t fd = syncMc(test.rdram, &cmd);
+-            t.IsTrue(fd > 0, "sceMcOpen should produce a positive descriptor in sceMcSync");
++            t.IsTrue(fd >= 0, "sceMcOpen should produce a descriptor in sceMcSync");
+             t.Equals(cmd, 0x02, "sceMcSync should report OPEN as the last command");
+ 
+             clearContext(test.ctx);
+-- 
+2.56.1.windows.2
+

@@ -1,10 +1,14 @@
 # Drives the port with synthetic key presses and saves raylib screenshots (F12) along the way.
-# Steps: "wait:<seconds>", "key:<name>:<ms>", "shot:<name>", "repeat:<count>:<key>:<ms>:<gapMs>:<shotEvery>:<prefix>"
+# Steps: "wait:<seconds>", "key:<name>:<ms>", "shot:<name>", "trigger:<file>" (creates an empty file),
+# "repeat:<count>:<key>:<ms>:<gapMs>:<shotEvery>:<prefix>"
 param(
     [string[]]$Steps = @(
         "wait:28", "key:enter:1000", "wait:13", "key:c:500", "wait:15",
         "repeat:60:c:300:1500:10:play"
-    )
+    ),
+    # Leave the game running at the end, and drive that running game in a later call.
+    [switch]$Keep,
+    [switch]$Attach
 )
 
 $ErrorActionPreference = "Stop"
@@ -41,8 +45,12 @@ function Save-Shot([IntPtr]$h, [string]$name) {
 
 New-Item -ItemType Directory -Force "$root\shots" | Out-Null
 Get-ChildItem "$root\screenshot*.png" -ErrorAction SilentlyContinue | Remove-Item
-$p = Start-Process -FilePath "$root\out\psg1.exe" -ArgumentList "game\SLPM_623.62" `
-    -RedirectStandardOutput "$root\run.log" -RedirectStandardError "$root\run.err" -PassThru
+if ($Attach) {
+    $p = Get-Process psg1 | Select-Object -First 1
+} else {
+    $p = Start-Process -FilePath "$root\out\psg1.exe" -ArgumentList "game\SLPM_623.62" `
+        -RedirectStandardOutput "$root\run.log" -RedirectStandardError "$root\run.err" -PassThru
+}
 $h = [IntPtr]::Zero
 
 foreach ($step in $Steps) {
@@ -54,6 +62,7 @@ foreach ($step in $Steps) {
         'wait' { Start-Sleep -Seconds ([double]$parts[1]) }
         'key' { $h = $p.MainWindowHandle; Send-Key $h $parts[1] ([int]$parts[2]) }
         'shot' { $h = $p.MainWindowHandle; Save-Shot $h $parts[1] }
+        'trigger' { New-Item -ItemType File "$root\$($parts[1])" -Force | Out-Null }
         'repeat' {
             $count, $key, $ms, $gap, $every, $prefix = $parts[1..6]
             for ($i = 1; $i -le [int]$count; $i++) {
@@ -68,4 +77,6 @@ foreach ($step in $Steps) {
 }
 
 $p.Refresh()
-if (-not $p.HasExited) { Stop-Process $p -Force; "stopped (still running)" }
+if ($p.HasExited) { "game is not running" }
+elseif ($Keep) { "kept running" }
+else { Stop-Process $p -Force; "stopped (still running)" }
