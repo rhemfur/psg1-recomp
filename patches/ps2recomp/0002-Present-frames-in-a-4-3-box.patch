@@ -1,7 +1,7 @@
 From 16d4f4e17b971b79b0681c047ce31f34f4a0c16b Mon Sep 17 00:00:00 2001
 From: rhemfur <30002829+rhemfur@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 01:16:07 +0000
-Subject: [PATCH 2/9] Present frames in a 4:3 box
+Subject: [PATCH 02/10] Present frames in a 4:3 box
 
 The window kept the framebuffer's pixel aspect, so 640x224 field-mode frames showed at half height with black bars. The PS2 always outputs a 4:3 picture; fit that instead.
 

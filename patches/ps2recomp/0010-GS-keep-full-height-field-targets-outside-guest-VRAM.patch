@@ -1,0 +1,280 @@
+From d09b63aad5d6edf86937e9f51bb2d2d1a9ad9fc5 Mon Sep 17 00:00:00 2001
+From: rhemfur <30002829+rhemfur@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 01:27:45 +0000
+Subject: [PATCH 10/10] GS: keep full-height field targets outside guest VRAM
+
+The doubled 640x448 buffer overlapped whatever the game keeps below its 224-line field, which corrupted battle screens in SLPM-62362. With PS2X_GS_EXTENDED_VRAM the runtime has 4 MB of host-only GS memory, and g_gsProgressiveFields places the doubled colour and depth buffers there. Without the option the GS keeps 4 MB and the mode is off.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ ps2xRuntime/CMakeLists.txt                    |  5 ++++
+ .../include/runtime/gs/gs_cpu_backend.h       | 16 +++++-----
+ .../runtime/gs/gs_texture_page_cache.h        |  8 ++++-
+ ps2xRuntime/include/runtime/gs/gs_types.h     | 15 ++++++++--
+ .../include/runtime/gs/ps2_gs_memory.h        |  5 ++++
+ ps2xRuntime/include/runtime/ps2_memory.h      |  4 +++
+ ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp     | 30 ++++++++++---------
+ ps2xRuntime/src/lib/gs/gs_frontend.cpp        |  4 ++-
+ 8 files changed, 61 insertions(+), 26 deletions(-)
+
+diff --git a/ps2xRuntime/CMakeLists.txt b/ps2xRuntime/CMakeLists.txt
+index 1d95b1f..92773c0 100644
+--- a/ps2xRuntime/CMakeLists.txt
++++ b/ps2xRuntime/CMakeLists.txt
+@@ -10,6 +10,7 @@ set(PS2X_RUNNER_UNITY_BUILD_BATCH_SIZE 32 CACHE STRING "Unity build batch size f
+ option(PS2X_ENABLE_RUNNER_PCH "Precompile the heavy runtime headers for ps2EntryRunner" ON)
+ option(PS2X_ENABLE_SCCACHE "Use sccache as compiler launcher when available" ON)
+ 
++option(PS2X_GS_EXTENDED_VRAM "Add 4 MB of host-only GS memory for full-height rendering of interlaced fields" OFF)
+ option(PS2X_ENABLE_RUNTIME_LOGS "Enable PS2 runtime logs" ON)
+ option(PS2X_ENABLE_AGRESSIVE_LOGS "Enable very verbose/agressive PS2 runtime logs" ON)
+ option(PS2X_ENABLE_IOP_RPC_TRACE "Log unhandled IOP/SIF RPC trace suggestions" ON)
+@@ -398,6 +399,10 @@ add_library(ps2_runtime STATIC
+     src/lib/games_database.cpp
+ )
+ 
++if(PS2X_GS_EXTENDED_VRAM)
++    target_compile_definitions(ps2_runtime PUBLIC PS2X_GS_EXTENDED_VRAM=1)
++endif()
++
+ if(PS2X_ENABLE_RUNTIME_LOGS)
+     target_compile_definitions(ps2_runtime PUBLIC
+         PS2_RUNTIME_LOGS=1
+diff --git a/ps2xRuntime/include/runtime/gs/gs_cpu_backend.h b/ps2xRuntime/include/runtime/gs/gs_cpu_backend.h
+index f7274a9..71f6568 100644
+--- a/ps2xRuntime/include/runtime/gs/gs_cpu_backend.h
++++ b/ps2xRuntime/include/runtime/gs/gs_cpu_backend.h
+@@ -172,7 +172,7 @@ private:
+         bool trackReads = false;
+         // Where a tracked batch logs what it overwrites in undoPages, so a cached copy can be rebuilt.
+         std::vector<UndoEntry> *undo = nullptr;
+-        const std::bitset<512> *undoPages = nullptr;
++        const std::bitset<GSMem::kGsVramPages> *undoPages = nullptr;
+         RasterStats *stats = nullptr;
+         // Set for a band of a queued batch, whose primitives never sample memory the batch writes.
+         bool batched = false;
+@@ -352,14 +352,14 @@ private:
+     uint64_t m_pendingClutKey = 0;
+     // First queued primitive after the latest CLUT load; earlier samples no longer decide the cached page.
+     size_t m_pendingClutReadIndex = 0;
+-    std::bitset<512> m_pendingWritePages;
+-    std::bitset<512> m_pendingTexturePages;
+-    std::bitset<512> m_pendingFramePages;
+-    std::bitset<512> m_pendingDepthPages;
++    std::bitset<GSMem::kGsVramPages> m_pendingWritePages;
++    std::bitset<GSMem::kGsVramPages> m_pendingTexturePages;
++    std::bitset<GSMem::kGsVramPages> m_pendingFramePages;
++    std::bitset<GSMem::kGsVramPages> m_pendingDepthPages;
+     // Pages sampled whole (not just the top byte of 32-bit words), and pages written in formats that
+     // change that top byte.
+-    std::bitset<512> m_pendingFullTexturePages;
+-    std::bitset<512> m_pendingTopWritePages;
++    std::bitset<GSMem::kGsVramPages> m_pendingFullTexturePages;
++    std::bitset<GSMem::kGsVramPages> m_pendingTopWritePages;
+     // A tracked batch samples pages it also draws (top bytes under RGB24/Z24 writes only), so it records
+     // reads and overwritten words to leave the texture page cache exactly as a serial draw would.
+     bool m_pendingTracked = false;
+@@ -408,7 +408,7 @@ private:
+         uint32_t cachedBefore = UINT32_MAX;
+         std::vector<RowRange> bands;
+         std::vector<uint32_t> order;
+-        std::bitset<512> kept;
++        std::bitset<GSMem::kGsVramPages> kept;
+         std::vector<RasterTrace> traces;
+         std::vector<RasterStats> bandStats;
+         std::atomic<uint32_t> next{0u};
+diff --git a/ps2xRuntime/include/runtime/gs/gs_texture_page_cache.h b/ps2xRuntime/include/runtime/gs/gs_texture_page_cache.h
+index 7397a14..f5a5efe 100644
+--- a/ps2xRuntime/include/runtime/gs/gs_texture_page_cache.h
++++ b/ps2xRuntime/include/runtime/gs/gs_texture_page_cache.h
+@@ -7,11 +7,17 @@
+ 
+ namespace GSMem
+ {
++#if defined(PS2X_GS_EXTENDED_VRAM)
++    inline constexpr uint32_t kGsVramPages = 1024u;
++#else
++    inline constexpr uint32_t kGsVramPages = 512u;
++#endif
++
+     class TexturePageCache
+     {
+     public:
+         static constexpr uint32_t kPageSize = 8192u;
+-        static constexpr uint32_t kPageCount = 512u;
++        static constexpr uint32_t kPageCount = kGsVramPages;
+ 
+         void Invalidate() noexcept
+         {
+diff --git a/ps2xRuntime/include/runtime/gs/gs_types.h b/ps2xRuntime/include/runtime/gs/gs_types.h
+index 863cbec..e5440e4 100644
+--- a/ps2xRuntime/include/runtime/gs/gs_types.h
++++ b/ps2xRuntime/include/runtime/gs/gs_types.h
+@@ -277,9 +277,20 @@ struct GSTransferSnapshot
+ 
+ // Opt-in for games that render interlaced fields (e.g. 640x224) into one buffer and shift XYOFFSET by
+ // half a line per field: draws to the displayed buffer are doubled vertically without the shift, so
+-// every frame holds all the lines a TV would show over two fields. The game must leave VRAM free
+-// below its field buffer.
++// every frame holds all the lines a TV would show over two fields. The doubled colour and depth buffers
++// live above the guest's 4 MB, so the runtime must be built with PS2X_GS_EXTENDED_VRAM.
+ inline std::atomic<bool> g_gsProgressiveFields{false};
++inline constexpr uint32_t kGsProgressiveFramePage = 512u;
++inline constexpr uint32_t kGsProgressiveDepthPage = 768u;
++
++inline bool gsProgressiveFieldsActive()
++{
++#if defined(PS2X_GS_EXTENDED_VRAM)
++    return g_gsProgressiveFields.load(std::memory_order_relaxed);
++#else
++    return false;
++#endif
++}
+ 
+ struct GSPresentationRequest
+ {
+diff --git a/ps2xRuntime/include/runtime/gs/ps2_gs_memory.h b/ps2xRuntime/include/runtime/gs/ps2_gs_memory.h
+index b27b099..ac8b357 100644
+--- a/ps2xRuntime/include/runtime/gs/ps2_gs_memory.h
++++ b/ps2xRuntime/include/runtime/gs/ps2_gs_memory.h
+@@ -11,7 +11,12 @@
+ 
+ namespace GSMem
+ {
++#if defined(PS2X_GS_EXTENDED_VRAM)
++	// The upper 4 MB is host-only space the guest cannot address (see g_gsProgressiveFields).
++	constexpr usz MEMORY_SIZE = 8_mb;
++#else
+ 	constexpr usz MEMORY_SIZE = 4_mb;
++#endif
+ 	constexpr usz GS_PAGE_SIZE = TexturePageCache::kPageSize;
+ 
+ 	// these are all the same regardless of storage mode
+diff --git a/ps2xRuntime/include/runtime/ps2_memory.h b/ps2xRuntime/include/runtime/ps2_memory.h
+index 09f3d9c..c0f9a1e 100644
+--- a/ps2xRuntime/include/runtime/ps2_memory.h
++++ b/ps2xRuntime/include/runtime/ps2_memory.h
+@@ -49,7 +49,11 @@ constexpr uint32_t PS2_VU1_DATA_SIZE = 16u * 1024u;      // 16KB Data Memory (VU
+ constexpr uint32_t PS2_GS_BASE = 0x12000000;
+ constexpr uint32_t PS2_GS_PRIV_REG_BASE = PS2_GS_BASE; // GS Privileged Registers
+ constexpr uint32_t PS2_GS_PRIV_REG_SIZE = 0x2000;
++#if defined(PS2X_GS_EXTENDED_VRAM)
++constexpr size_t PS2_GS_VRAM_SIZE = 8u * 1024u * 1024u; // 4MB GS VRAM plus 4MB of host-only targets
++#else
+ constexpr size_t PS2_GS_VRAM_SIZE = 4u * 1024u * 1024u; // 4MB GS VRAM
++#endif
+ 
+ inline constexpr uint32_t PS2_FIO_O_RDONLY = 0x0001;
+ inline constexpr uint32_t PS2_FIO_O_WRONLY = 0x0002;
+diff --git a/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp b/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
+index 2978729..5e65cf4 100644
+--- a/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
++++ b/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
+@@ -901,26 +901,26 @@ namespace
+ 
+     // The pages of a span as a mask. Queueing tests and marks several spans of a whole frame per primitive,
+     // which bit by bit cost the GS thread more than 5% of its time in 3D scenes.
+-    std::bitset<512> spanMask(const PageSpan &span)
++    std::bitset<GSMem::kGsVramPages> spanMask(const PageSpan &span)
+     {
+-        std::bitset<512> mask;
++        std::bitset<GSMem::kGsVramPages> mask;
+         if (span.count == 0u)
+             return mask;
+-        if (span.count >= 512u)
++        if (span.count >= GSMem::kGsVramPages)
+             return mask.set();
+         mask.set();
+-        mask >>= 512u - span.count;
+-        if (span.first + span.count <= 512u)
++        mask >>= GSMem::kGsVramPages - span.count;
++        if (span.first + span.count <= GSMem::kGsVramPages)
+             return mask << span.first;
+-        return (mask << span.first) | (mask >> (512u - span.first));
++        return (mask << span.first) | (mask >> (GSMem::kGsVramPages - span.first));
+     }
+ 
+-    void markPages(std::bitset<512> &pages, const PageSpan &span)
++    void markPages(std::bitset<GSMem::kGsVramPages> &pages, const PageSpan &span)
+     {
+         pages |= spanMask(span);
+     }
+ 
+-    bool anyPage(const std::bitset<512> &pages, const PageSpan &span)
++    bool anyPage(const std::bitset<GSMem::kGsVramPages> &pages, const PageSpan &span)
+     {
+         return (pages & spanMask(span)).any();
+     }
+@@ -1328,7 +1328,7 @@ void GSCpuBackend::LaunchInFlight(bool tracked, bool inlineBand)
+     // be drawn over is snapshotted first, exactly as PrepareTexturePageCache does for the first writer.
+     uint32_t livePage = 0u;
+     if (m_texturePageCache.LivePage(livePage) &&
+-        m_pendingWritePages.test((livePage / GSMem::TexturePageCache::kPageSize) % 512u))
++        m_pendingWritePages.test((livePage / GSMem::TexturePageCache::kPageSize) % GSMem::kGsVramPages))
+         m_texturePageCache.Snapshot(m_vram);
+     f.cachedBefore = UINT32_MAX;
+     m_texturePageCache.CachedPage(f.cachedBefore);
+@@ -1418,7 +1418,7 @@ void GSCpuBackend::FinishTracked()
+     const InFlight &f = m_inflight;
+     const std::vector<GSMem::TexturePageCache> &caches = m_bandCaches;
+     const uint32_t bands = static_cast<uint32_t>(f.bands.size());
+-    const std::bitset<512> &kept = f.kept;
++    const std::bitset<GSMem::kGsVramPages> &kept = f.kept;
+     const uint32_t cachedBefore = f.cachedBefore;
+ 
+     // The page of the last texel read in serial order is where the cache ends.
+@@ -2376,7 +2376,7 @@ struct GSCpuBackend::PixelPipeline
+     GSMem::PixelOffsetFn depthOffset = nullptr;
+     // Set in tracked batches: words overwritten in undoPages are logged for the pixel being drawn.
+     std::vector<UndoEntry> *undo = nullptr;
+-    const std::bitset<512> *undoPages = nullptr;
++    const std::bitset<GSMem::kGsVramPages> *undoPages = nullptr;
+     uint32_t primitive = 0;
+ };
+ 
+@@ -4265,15 +4265,17 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
+     // full-height buffer and a TV shows both, so the host presents the whole buffer instead of
+     // line-doubling one field, which halved the vertical resolution.
+     (void)smode2;
+-    const GSFrameReg displayFrame1 = decodeDisplayFrame(request.dispfb1);
+-    const GSFrameReg displayFrame2 = decodeDisplayFrame(request.dispfb2);
++    GSFrameReg displayFrame1 = decodeDisplayFrame(request.dispfb1);
++    GSFrameReg displayFrame2 = decodeDisplayFrame(request.dispfb2);
+     const GSDisplayReadOrigin origin1 = decodeDisplayReadOrigin(request.dispfb1);
+     const GSDisplayReadOrigin origin2 = decodeDisplayReadOrigin(request.dispfb2);
+     uint32_t width1 = 0u, height1 = 0u, width2 = 0u, height2 = 0u;
+     decodeDisplaySize(request.display1, width1, height1);
+     decodeDisplaySize(request.display2, width2, height2);
+-    if (g_gsProgressiveFields.load(std::memory_order_relaxed))
++    if (gsProgressiveFieldsActive())
+     {
++        displayFrame1.fbp += kGsProgressiveFramePage;
++        displayFrame2.fbp += kGsProgressiveFramePage;
+         height1 = std::min<uint32_t>(height1 * 2u, kHostFrameHeight);
+         height2 = std::min<uint32_t>(height2 * 2u, kHostFrameHeight);
+     }
+diff --git a/ps2xRuntime/src/lib/gs/gs_frontend.cpp b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
+index 25f2d54..5a26200 100644
+--- a/ps2xRuntime/src/lib/gs/gs_frontend.cpp
++++ b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
+@@ -1682,7 +1682,7 @@ GSPrimitiveBatch GS::buildDrawBatch(int vertexCount) const
+     for (int i = 0; i < batch.vertexCount; ++i)
+         batch.vertices[static_cast<size_t>(i)] = m_vtxQueue[i];
+     batch.state.context = m_ctx[m_prim.ctxt ? 1 : 0];
+-    if (g_gsProgressiveFields.load(std::memory_order_relaxed) && m_privRegs &&
++    if (gsProgressiveFieldsActive() && m_privRegs &&
+         batch.state.context.frame.fbp == static_cast<uint32_t>(m_privRegs->dispfb1 & 0x1FFu))
+     {
+         GSContext &ctx = batch.state.context;
+@@ -1695,6 +1695,8 @@ GSPrimitiveBatch GS::buildDrawBatch(int vertexCount) const
+         }
+         ctx.scissor.y0 = static_cast<uint16_t>(ctx.scissor.y0 * 2u);
+         ctx.scissor.y1 = static_cast<uint16_t>(ctx.scissor.y1 * 2u + 1u);
++        ctx.frame.fbp += kGsProgressiveFramePage;
++        ctx.zbuf.zbp = kGsProgressiveDepthPage;
+     }
+     batch.state.prim = m_prim;
+     batch.state.texa = m_texa;
+-- 
+2.56.1.windows.2
+

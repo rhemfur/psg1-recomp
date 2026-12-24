@@ -1,7 +1,7 @@
 From 2727c4f77a36849ce47b7e4bedd765d0735d3682 Mon Sep 17 00:00:00 2001
 From: rhemfur <30002829+rhemfur@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 02:06:49 +0000
-Subject: [PATCH 9/9] GS: opt-in full-height rendering for interlaced field
+Subject: [PATCH 09/10] GS: opt-in full-height rendering for interlaced field
  games
 
 Games such as SLPM-62362 render 640x224 fields and shift XYOFFSET by half a line per field. With g_gsProgressiveFields set by a game override, draws to the displayed buffer are doubled vertically without the shift, so each frame holds all 448 lines instead of a stretched field.

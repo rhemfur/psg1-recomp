@@ -16,6 +16,8 @@ set(PS2X_BUILD_RECOMP OFF CACHE BOOL "" FORCE)
 set(PS2X_BUILD_ANALYZER OFF CACHE BOOL "" FORCE)
 set(PS2X_BUILD_TEST OFF CACHE BOOL "" FORCE)
 set(PS2X_BUILD_STUDIO OFF CACHE BOOL "" FORCE)
+# src/game_override.cpp renders the interlaced fields at full height
+set(PS2X_GS_EXTENDED_VRAM ON CACHE BOOL "" FORCE)
 include(${PS2RECOMP_DIR}/ps2xRuntime/cmake/ReleaseMode.cmake)
 
 add_subdirectory(${PS2RECOMP_DIR} ps2recomp EXCLUDE_FROM_ALL)

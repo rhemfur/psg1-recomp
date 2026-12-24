@@ -6,12 +6,13 @@ Brazilian Portuguese translation planned.
 
 **Status: in progress.** The recompiled game boots, shows the SEGA AGES logo, the title screen and the
 start/continue menu, plays the whole opening event with its dialogue boxes, and reaches the first town,
-where walking, the field menu and saving and loading work. Nothing past the first town has been tested yet,
-battles included (see [Help wanted](#help-wanted)).
+where walking, the field menu and saving and loading work. The overworld around it and random battles work
+too: attack, guard, magic, running away, winning and game over. Nothing further has been tested yet (see
+[Help wanted](#help-wanted)).
 
-| Start menu | Opening event |
-|---|---|
-| ![Start menu](docs/menu.png) | ![Opening event](docs/opening.png) |
+| Start menu | Opening event | Battle |
+|---|---|---|
+| ![Start menu](docs/menu.png) | ![Opening event](docs/opening.png) | ![Battle](docs/battle.png) |
 
 No game files are included or will ever be accepted. You need your own copy of the game.
 
@@ -19,7 +20,7 @@ No game files are included or will ever be accepted. You need your own copy of t
 
 These are the open problems, roughly in the order they block play. Issues and pull requests are welcome.
 
-1. **Battles are untested.** Nobody has reached a random encounter yet.
+1. **Play further and report.** Levelling up, shops, dungeons, vehicles, other monsters and bosses are untested.
 2. **Intro movie.** The game reads `cdrom0:\D3P.PSS` (IPU MPEG); untested.
 3. **Translation hooks.** Dialogue is Shift-JIS text in `EVENT.DAT` (LZ-compressed, decompressed by the
    game itself); menus and item names are in the ELF. The plan is to hook text decoding in the port and load
@@ -74,6 +75,7 @@ screen.
 | `patches/ps2recomp/` | Runtime fixes this game needs, as `git am` patches against PS2Recomp `a25c97a` |
 | `src/` | Small additions linked into the game executable |
 | `tools/find_pointer_entries.py` | Finds code pointers in data tables that the function map misses |
+| `run.cmd` | Starts the built game |
 | `tools/play.ps1` | Drives the game with key presses and saves F12 screenshots |
 | `tools/run-capture.ps1` | Runs the game for a while and captures its window |
 | `tools/gifdecode.py` | Decodes raw GIF packet dumps |
@@ -137,7 +139,8 @@ Runtime fixes (`patches/ps2recomp/`, against PS2Recomp `a25c97a`):
    the game reported that no card was inserted. Saves live in `game/mc0/`.
 7. **Full-height rendering.** The game squeezes 448-line art into 640x224 fields and shifts them by half a
    line for the TV to interlace. `src/game_override.cpp` turns on an opt-in mode that draws all 448 lines in
-   every frame, without the shift.
+   every frame, without the shift. The taller buffers live in extra GS memory the game cannot see
+   (`PS2X_GS_EXTENDED_VRAM`), because battles use the VRAM right below the 224-line field.
 
 Fixed upstream since the first version of this port:
 
